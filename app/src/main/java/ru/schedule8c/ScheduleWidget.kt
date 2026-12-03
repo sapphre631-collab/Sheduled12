@@ -1,24 +1,32 @@
 package ru.schedule8c
 
-import android.app.AlarmManager
-import android.app.PendingIntent
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.widget.RemoteViews
 import java.util.Calendar
 
-private const val TICK = "ru.schedule8c.TICK"
-private const val SITE = "https://delightful-lamington-7e5a98.netlify.app"
-private const val SHIFT = -5
-private const val FIRST = 8 * 60 + 45
-private const val LAST = 15 * 60 + 45
+const val SHIFT = -5
+const val FIRST = 8 * 60 + 45
+const val LAST = 15 * 60 + 45
+private const val RETAKE_LEN = 45
+private const val RETAKE_GAP = 5
+private const val PREFS = "sched8c"
 
-// Уроки по дням недели: начало|конец|предмет|кабинет
-private val SCHED: Map<Int, List<String>> = mapOf(
+data class Lesson(
+    val s: Int, val e: Int, val subj: String, val room: String, val retake: Boolean = false
+)
+
+data class WState(
+    val nowMin: Int,
+    val cur: Lesson?,
+    val shown: Lesson?,
+    val list: List<Lesson>,
+    val tomorrow: List<Lesson>,
+    val holiday: Boolean,
+    val tomorrowHoliday: Boolean,
+    val listIsTomorrow: Boolean,
+    val listGray: Boolean,
+)
+
+val SCHED: Map<Int, List<String>> = mapOf(
     Calendar.MONDAY to listOf(
         "10:50|11:35|Физ-ра|201", "11:45|12:30|Физ-ра|201",
         "13:00|13:45|Алгебра|333", "14:05|14:50|Алгебра|333",
@@ -46,101 +54,83 @@ private val SCHED: Map<Int, List<String>> = mapOf(
         "10:50|11:35|Физика|333", "11:45|12:30|Физика|333"),
 )
 
-private data class Lesson(val s: Int, val e: Int, val subj: String, val room: String)
+val SUBJECTS: List<String> = SCHED.values.flatten().map { it.split("|")[2] }.distinct().sorted()
 
-private fun toMin(hm: String): Int {
+private val STYLE: Map<String, Pair<String, String>> = mapOf(
+    "История" to ("🏛️" to "#8a5a2b"),
+    "Физика" to ("⚛️" to "#2c5a86"),
+    "Физ-ра" to ("🏃" to "#3a7d44"),
+    "Алгебра" to ("➗" to "#5a4aa0"),
+    "Геометрия" to ("📐" to "#5a4aa0"),
+    "ВиС" to ("📊" to "#4a5a96"),
+    "Химия" to ("🧪" to "#2f7a62"),
+    "Биология" to ("🌿" to "#4a7a35"),
+    "Русский язык" to ("📖" to "#8f4a4a"),
+    "Литература" to ("📚" to "#8f4a63"),
+    "Англ.яз" to ("🇬🇧" to "#8f6a2a"),
+    "Информатика" to ("💻" to "#2f6f8f"),
+    "География" to ("🌍" to "#2f7a58"),
+    "ОБЗР" to ("🛡️" to "#8f4530"),
+)
+
+fun styleFor(l: Lesson): Pair<String, String> =
+    if (l.retake) "✍️" to "#7a3a6a" else STYLE[l.subj] ?: ("📘" to "#5a5f75")
+
+fun toMin(hm: String): Int {
     val (h, m) = hm.split(":").map { it.toInt() }
     return h * 60 + m
 }
 
-private fun lessonsFor(day: Int): List<Lesson> =
-    (SCHED[day] ?: emptyList()).map { row ->
+fun fmt(min: Int) = "%02d:%02d".format(min / 60, min % 60)
+
+fun dateKey(c: Calendar) =
+    "%04d-%02d-%02d".format(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH))
+
+fun schedPrefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+fun holidays(ctx: Context): Set<String> = schedPrefs(ctx).getStringSet("hol", emptySet()) ?: emptySet()
+
+fun isHoliday(ctx: Context, key: String) = holidays(ctx).contains(key)
+
+fun retakeFor(ctx: Context, key: String): String? = schedPrefs(ctx).getString("ret_$key", null)
+
+fun lessonsFor(ctx: Context, day: Calendar): List<Lesson> {
+    val list = (SCHED[day.get(Calendar.DAY_OF_WEEK)] ?: emptyList()).map { row ->
         val p = row.split("|")
         var s = toMin(p[0])
         var e = toMin(p[1])
         if (s != FIRST && e != LAST) { s += SHIFT; e += SHIFT }
         Lesson(s, e, p[2], p[3])
-    }.sortedBy { it.s }
+    }.sortedBy { it.s }.toMutableList()
 
-private fun buildViews(ctx: Context): RemoteViews {
-    val views = RemoteViews(ctx.packageName, R.layout.widget_schedule)
-    val cal = Calendar.getInstance()
-    val now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-    val list = lessonsFor(cal.get(Calendar.DAY_OF_WEEK))
-    val cur = list.firstOrNull { now >= it.s && now < it.e }
-    val next = list.firstOrNull { it.s > now }
-
-    if (cur != null) {
-        views.setTextViewText(R.id.tvLabel, "СЕЙЧАС ИДЁТ")
-        views.setTextViewText(R.id.tvSubject, cur.subj)
-        views.setTextViewText(R.id.tvRoom, "Кабинет ${cur.room}")
-        views.setTextViewText(R.id.tvTime, "${fmt(cur.s)} – ${fmt(cur.e)}")
-        views.setTextViewText(R.id.tvLeft, "до конца: ${cur.e - now} мин")
-    } else if (next != null) {
-        views.setTextViewText(R.id.tvLabel, "СЛЕДУЮЩИЙ УРОК")
-        views.setTextViewText(R.id.tvSubject, next.subj)
-        views.setTextViewText(R.id.tvRoom, "Кабинет ${next.room}")
-        views.setTextViewText(R.id.tvTime, "${fmt(next.s)} – ${fmt(next.e)}")
-        views.setTextViewText(R.id.tvLeft, "до начала: ${next.s - now} мин")
-    } else {
-        // Уроки на сегодня закончились: показываем завтра
-        val tomorrow = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 1) }
-        val tList = lessonsFor(tomorrow.get(Calendar.DAY_OF_WEEK))
-        views.setTextViewText(R.id.tvLabel, "СЕГОДНЯ")
-        views.setTextViewText(R.id.tvSubject, "Уроков больше нет")
-        views.setTextViewText(R.id.tvRoom, "")
-        views.setTextViewText(R.id.tvTime, "")
-        views.setTextViewText(
-            R.id.tvLeft,
-            if (tList.isEmpty()) "Завтра уроков нет" else "Завтра: ${tList.size} ур., с ${fmt(tList[0].s)}"
-        )
+    retakeFor(ctx, dateKey(day))?.let { subj ->
+        val start = if (list.isNotEmpty()) list.last().e + RETAKE_GAP else 9 * 60
+        list.add(Lesson(start, start + RETAKE_LEN, "Пересдача: $subj", "", true))
     }
-
-    // Нажатие на виджет открывает страницу с полным расписанием
-    val open = PendingIntent.getActivity(
-        ctx, 0, Intent(Intent.ACTION_VIEW, Uri.parse(SITE)),
-        PendingIntent.FLAG_IMMUTABLE
-    )
-    views.setOnClickPendingIntent(R.id.root, open)
-    return views
+    return list
 }
 
-private fun fmt(min: Int) = "%02d:%02d".format(min / 60, min % 60)
+fun widgetState(ctx: Context): WState {
+    val now = Calendar.getInstance()
+    val nowMin = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+    val today = lessonsFor(ctx, now)
+    val cur = today.firstOrNull { nowMin >= it.s && nowMin < it.e }
+    val shown = cur ?: today.firstOrNull { it.s > nowMin }
 
-class ScheduleWidget : AppWidgetProvider() {
+    val tomorrowCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 1) }
+    val tomorrow = lessonsFor(ctx, tomorrowCal)
+    val todayHoliday = isHoliday(ctx, dateKey(now))
+    val tomorrowHoliday = isHoliday(ctx, dateKey(tomorrowCal))
 
-    override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) {
-        for (id in ids) mgr.updateAppWidget(id, buildViews(ctx))
-        scheduleTick(ctx)
+    val upcoming = today.filter { it.s > nowMin }
+    val listIsTomorrow = shown == null
+    val list = when {
+        listIsTomorrow -> tomorrow
+        cur != null -> upcoming
+        else -> upcoming.drop(1)
     }
-
-    override fun onReceive(ctx: Context, intent: Intent) {
-        super.onReceive(ctx, intent)
-        if (intent.action == TICK) {
-            val mgr = AppWidgetManager.getInstance(ctx)
-            val ids = mgr.getAppWidgetIds(ComponentName(ctx, ScheduleWidget::class.java))
-            onUpdate(ctx, mgr, ids)
-        }
-    }
-
-    override fun onEnabled(ctx: Context) = scheduleTick(ctx)
-
-    override fun onDisabled(ctx: Context) {
-        alarm(ctx).cancel(tickIntent(ctx))
-    }
-
-    // Обновляем виджет каждую минуту, на начало следующей минуты
-    private fun scheduleTick(ctx: Context) {
-        val nextMinute = System.currentTimeMillis() / 60_000 * 60_000 + 60_000
-        alarm(ctx).set(AlarmManager.RTC, nextMinute, tickIntent(ctx))
-    }
-
-    private fun alarm(ctx: Context) =
-        ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-
-    private fun tickIntent(ctx: Context): PendingIntent = PendingIntent.getBroadcast(
-        ctx, 0,
-        Intent(ctx, ScheduleWidget::class.java).setAction(TICK),
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    return WState(
+        nowMin, cur, shown, list, tomorrow, todayHoliday, tomorrowHoliday,
+        listIsTomorrow, if (listIsTomorrow) tomorrowHoliday else todayHoliday
     )
 }
