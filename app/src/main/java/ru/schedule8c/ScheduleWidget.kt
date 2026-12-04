@@ -87,7 +87,7 @@ fun buildViews(ctx: Context): RemoteViews {
         R.id.tvListTitle,
         if (st.listIsTomorrow) "ЗАВТРА · ${tomorrowName.uppercase()}" else "ДАЛЬШЕ"
     )
-    views.setRemoteAdapter(R.id.lvNext, Intent(ctx, ScheduleListService::class.java))
+    views.setRemoteAdapter(R.id.stackNext, Intent(ctx, ScheduleListService::class.java))
     views.setOnClickPendingIntent(
         R.id.leftCol,
         PendingIntent.getActivity(
@@ -101,14 +101,14 @@ fun buildViews(ctx: Context): RemoteViews {
 fun refreshAll(ctx: Context) {
     val mgr = AppWidgetManager.getInstance(ctx)
     val ids = mgr.getAppWidgetIds(ComponentName(ctx, ScheduleWidget::class.java))
-    mgr.notifyAppWidgetViewDataChanged(ids, R.id.lvNext)
+    mgr.notifyAppWidgetViewDataChanged(ids, R.id.stackNext)
     for (id in ids) mgr.updateAppWidget(id, buildViews(ctx))
 }
 
 class ScheduleWidget : AppWidgetProvider() {
 
     override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) {
-        mgr.notifyAppWidgetViewDataChanged(ids, R.id.lvNext)
+        mgr.notifyAppWidgetViewDataChanged(ids, R.id.stackNext)
         for (id in ids) mgr.updateAppWidget(id, buildViews(ctx))
         scheduleTick(ctx)
     }

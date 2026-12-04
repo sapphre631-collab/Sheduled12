@@ -34,12 +34,13 @@ private class ListFactory(private val ctx: Context) : RemoteViewsService.RemoteV
 
     override fun getViewAt(pos: Int): RemoteViews {
         val l = items[pos]
-        val (emoji, _) = styleFor(l)
+        val (emoji, color) = styleFor(l)
         val rv = RemoteViews(ctx.packageName, R.layout.item_lesson)
-        rv.setTextViewText(R.id.tvItemTitle, "$emoji ${l.subj}")
-        val room = if (l.room.isNotEmpty()) "каб. ${l.room}" else "пересдача"
-        rv.setTextViewText(R.id.tvItemSub, "${fmt(l.s)} – ${fmt(l.e)} · $room")
-        rv.setTextColor(R.id.tvItemTitle, if (gray) Color.LTGRAY else Color.WHITE)
+        rv.setInt(R.id.itemRoot, "setBackgroundColor", Color.parseColor(if (gray) "#5a5a5a" else color))
+        rv.setTextViewText(R.id.tvItemIcon, emoji)
+        rv.setTextViewText(R.id.tvItemTitle, l.subj)
+        rv.setTextViewText(R.id.tvItemSub, "${fmt(l.s)} – ${fmt(l.e)}")
+        rv.setTextViewText(R.id.tvItemRoom, if (l.room.isNotEmpty()) "каб. ${l.room}" else "пересдача")
         if (listIsTomorrow) {
             rv.setViewVisibility(R.id.tvItemEta, View.GONE)
         } else {
