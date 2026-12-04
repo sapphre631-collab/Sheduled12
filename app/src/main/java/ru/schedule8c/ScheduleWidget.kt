@@ -7,7 +7,11 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.os.Build
 import android.os.SystemClock
 import android.view.View
@@ -28,10 +32,19 @@ private val DAYS = listOf(
     "Воскресенье", "Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота"
 )
 
-// Закрасить фон-картинку цветом с прозрачностью
-private fun tint(views: RemoteViews, id: Int, hex: String, alpha: Int) {
-    views.setInt(id, "setColorFilter", Color.parseColor(hex))
-    views.setInt(id, "setImageAlpha", alpha)
+// Полупрозрачный скруглённый фон: картинка рисуется кодом, без setColorFilter/setImageAlpha
+private fun roundBitmap(hex: String, alpha: Int, w: Int, h: Int, r: Float): Bitmap {
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val base = Color.parseColor(hex)
+    paint.color = Color.argb(alpha, Color.red(base), Color.green(base), Color.blue(base))
+    canvas.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), r, r, paint)
+    return bmp
+}
+
+private fun paintBg(views: RemoteViews, id: Int, hex: String, alpha: Int, w: Int, h: Int, r: Float) {
+    views.setImageViewBitmap(id, roundBitmap(hex, alpha, w, h, r))
 }
 
 // Живой обратный отсчёт до targetMin: идёт сам, с минутами и секундами
@@ -147,8 +160,8 @@ fun buildViews(ctx: Context): RemoteViews {
     )
 
     if (st.holiday) bg = "#5a5a5a"
-    tint(views, R.id.bgMain, bg, MAIN_ALPHA)
-    tint(views, R.id.bgCard, cardColor, CARD_ALPHA)
+    paintBg(views, R.id.bgMain, bg, MAIN_ALPHA, 420, 210, 56f)
+    paintBg(views, R.id.bgCard, cardColor, CARD_ALPHA, 240, 120, 30f)
 
     // Нажатие на карточку: следующий урок. На остальной виджет: календарь.
     val flip = PendingIntent.getBroadcast(
