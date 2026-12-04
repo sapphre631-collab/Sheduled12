@@ -89,7 +89,7 @@ fun buildViews(ctx: Context): RemoteViews {
     )
     views.setRemoteAdapter(R.id.stackNext, Intent(ctx, ScheduleListService::class.java))
     views.setOnClickPendingIntent(
-        R.id.leftCol,
+        R.id.root,
         PendingIntent.getActivity(
             ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
