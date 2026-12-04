@@ -8,10 +8,17 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.os.Build
+import android.os.SystemClock
+import android.view.View
 import android.widget.RemoteViews
 import java.util.Calendar
 
 private const val TICK = "ru.schedule8c.TICK"
+private const val NEXT = "ru.schedule8c.NEXT"
+private const val MAIN_ALPHA = 0xB3   // прозрачность виджета (0..255)
+private const val CARD_ALPHA = 0xD9   // прозрачность карточки урока справа
+
 private val DAYS_SHORT = listOf("ВС", "ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ")
 private val MONTHS_SHORT = listOf(
     "янв.", "февр.", "мар.", "апр.", "мая", "июн.",
@@ -20,6 +27,46 @@ private val MONTHS_SHORT = listOf(
 private val DAYS = listOf(
     "Воскресенье", "Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота"
 )
+
+// Закрасить фон-картинку цветом с прозрачностью
+private fun tint(views: RemoteViews, id: Int, hex: String, alpha: Int) {
+    views.setInt(id, "setColorFilter", Color.parseColor(hex))
+    views.setInt(id, "setImageAlpha", alpha)
+}
+
+// Живой обратный отсчёт до targetMin: идёт сам, с минутами и секундами
+private fun setCountdown(views: RemoteViews, targetMin: Int) {
+    val target = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, targetMin / 60)
+        set(Calendar.MINUTE, targetMin % 60)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val delta = target.timeInMillis - System.currentTimeMillis()
+    views.setChronometerCountDown(R.id.tvCount, true)
+    views.setChronometer(R.id.tvCount, SystemClock.elapsedRealtime() + delta, null, true)
+}
+
+// Номер карточки в блоке «ДАЛЬШЕ» (сбрасывается, когда список меняется)
+private fun stackIndex(ctx: Context, st: WState): Int {
+    val p = schedPrefs(ctx)
+    val first = st.list.firstOrNull()
+    val key = "${st.listIsTomorrow}|${first?.s}|${first?.subj}|${st.list.size}"
+    if (p.getString("stackKey", "") != key) {
+        p.edit().putString("stackKey", key).putInt("stackIdx", 0).apply()
+        return 0
+    }
+    return if (st.list.isEmpty()) 0 else p.getInt("stackIdx", 0) % st.list.size
+}
+
+private fun flipStack(ctx: Context) {
+    val st = widgetState(ctx)
+    if (st.list.size > 1) {
+        val idx = (stackIndex(ctx, st) + 1) % st.list.size
+        schedPrefs(ctx).edit().putInt("stackIdx", idx).apply()
+    }
+    refreshAll(ctx)
+}
 
 fun buildViews(ctx: Context): RemoteViews {
     val views = RemoteViews(ctx.packageName, R.layout.widget_schedule)
@@ -36,8 +83,6 @@ fun buildViews(ctx: Context): RemoteViews {
         "${DAYS_SHORT[now.get(Calendar.DAY_OF_WEEK) - 1]} · ${now.get(Calendar.DAY_OF_MONTH)} " +
             "${MONTHS_SHORT[now.get(Calendar.MONTH)]} · ${fmt(st.nowMin)}"
     )
-    views.setInt(R.id.tvIcon, "setBackgroundColor", Color.parseColor("#33FFFFFF"))
-    views.setInt(R.id.rightCol, "setBackgroundColor", Color.parseColor("#33FFFFFF"))
 
     if (shown != null) {
         val (emoji, color) = styleFor(shown)
@@ -51,10 +96,9 @@ fun buildViews(ctx: Context): RemoteViews {
             if (shown.room.isNotEmpty()) "Кабинет ${shown.room}" else "Пересдача"
         )
         views.setTextViewText(R.id.tvTime, "${fmt(shown.s)} — ${fmt(shown.e)}")
-        views.setTextViewText(
-            R.id.tvCountLabel,
-            if (cur != null) "до конца ${cur.e - st.nowMin} мин" else "через ${shown.s - st.nowMin} мин"
-        )
+        views.setTextViewText(R.id.tvCountLabel, if (cur != null) "до конца урока" else "до начала урока")
+        setCountdown(views, cur?.e ?: shown.s)
+        views.setViewVisibility(R.id.tvCount, View.VISIBLE)
     } else {
         views.setTextViewText(R.id.tvLabel, if (st.holiday) "КАНИКУЛЫ · СЕГОДНЯ" else "СЕГОДНЯ")
         views.setTextViewText(R.id.tvIcon, "🌙")
@@ -66,6 +110,7 @@ fun buildViews(ctx: Context): RemoteViews {
             if (st.tomorrow.isEmpty()) "Завтра уроков нет"
             else "Завтра: $tomorrowName, ${st.tomorrow.size} ур."
         )
+        views.setViewVisibility(R.id.tvCount, View.GONE)
     }
 
     // Панель «СЕЙЧАС»
@@ -75,14 +120,44 @@ fun buildViews(ctx: Context): RemoteViews {
         if (cur != null && cur.room.isNotEmpty()) "Кабинет ${cur.room}" else "Занятий сейчас нет"
     )
 
-    if (st.holiday) bg = "#5a5a5a"
-    views.setInt(R.id.root, "setBackgroundColor", Color.parseColor(bg))
-
+    // Карточка «ДАЛЬШЕ» + точки
+    val idx = stackIndex(ctx, st)
+    val next = st.list.getOrNull(idx)
+    var cardColor = "#3a3f55"
+    if (next != null) {
+        val (e2, c2) = styleFor(next)
+        cardColor = if (st.listGray) "#5a5a5a" else c2
+        views.setTextViewText(R.id.tvNextTitle, "$e2 ${next.subj}")
+        views.setTextViewText(R.id.tvNextTime, "${fmt(next.s)} — ${fmt(next.e)}")
+        views.setTextViewText(R.id.tvNextRoom, if (next.room.isNotEmpty()) "Кабинет ${next.room}" else "Пересдача")
+        views.setTextViewText(R.id.tvNextEta, if (st.listIsTomorrow) "" else "через ${next.s - st.nowMin} мин")
+    } else {
+        views.setTextViewText(R.id.tvNextTitle, "Больше уроков нет")
+        views.setTextViewText(R.id.tvNextTime, "")
+        views.setTextViewText(R.id.tvNextRoom, "")
+        views.setTextViewText(R.id.tvNextEta, "")
+    }
     views.setTextViewText(
         R.id.tvListTitle,
         if (st.listIsTomorrow) "ЗАВТРА · ${tomorrowName.uppercase()}" else "ДАЛЬШЕ"
     )
-    views.setRemoteAdapter(R.id.stackNext, Intent(ctx, ScheduleListService::class.java))
+    views.setTextViewText(
+        R.id.tvDots,
+        List(minOf(st.list.size, 8)) { if (it == idx) "●" else "○" }.joinToString(" ")
+    )
+
+    if (st.holiday) bg = "#5a5a5a"
+    tint(views, R.id.bgMain, bg, MAIN_ALPHA)
+    tint(views, R.id.bgCard, cardColor, CARD_ALPHA)
+
+    // Нажатие на карточку: следующий урок. На остальной виджет: календарь.
+    val flip = PendingIntent.getBroadcast(
+        ctx, 1,
+        Intent(ctx, ScheduleWidget::class.java).setAction(NEXT),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    views.setOnClickPendingIntent(R.id.nextCard, flip)
+    views.setOnClickPendingIntent(R.id.tvDots, flip)
     views.setOnClickPendingIntent(
         R.id.root,
         PendingIntent.getActivity(
@@ -92,28 +167,38 @@ fun buildViews(ctx: Context): RemoteViews {
     return views
 }
 
-// Обновить все виджеты (вызывается из календаря после изменений)
+// Обновить все виджеты (вызывается из календаря и при листании)
 fun refreshAll(ctx: Context) {
     val mgr = AppWidgetManager.getInstance(ctx)
     val ids = mgr.getAppWidgetIds(ComponentName(ctx, ScheduleWidget::class.java))
-    mgr.notifyAppWidgetViewDataChanged(ids, R.id.stackNext)
-    for (id in ids) mgr.updateAppWidget(id, buildViews(ctx))
+    for (id in ids) {
+        try { mgr.updateAppWidget(id, buildViews(ctx)) } catch (e: Exception) { }
+    }
 }
 
 class ScheduleWidget : AppWidgetProvider() {
 
     override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) {
-        mgr.notifyAppWidgetViewDataChanged(ids, R.id.stackNext)
-        for (id in ids) mgr.updateAppWidget(id, buildViews(ctx))
+        // Сначала ставим следующий будильник: даже если дальше будет ошибка, цепочка не оборвётся
         scheduleTick(ctx)
+        for (id in ids) {
+            try { mgr.updateAppWidget(id, buildViews(ctx)) } catch (e: Exception) { }
+        }
     }
 
     override fun onReceive(ctx: Context, intent: Intent) {
         super.onReceive(ctx, intent)
-        if (intent.action == TICK) {
-            val mgr = AppWidgetManager.getInstance(ctx)
-            val ids = mgr.getAppWidgetIds(ComponentName(ctx, ScheduleWidget::class.java))
-            onUpdate(ctx, mgr, ids)
+        when (intent.action) {
+            NEXT -> flipStack(ctx)
+            TICK,
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            Intent.ACTION_TIME_CHANGED -> {
+                val mgr = AppWidgetManager.getInstance(ctx)
+                val ids = mgr.getAppWidgetIds(ComponentName(ctx, ScheduleWidget::class.java))
+                onUpdate(ctx, mgr, ids)
+            }
         }
     }
 
@@ -123,10 +208,20 @@ class ScheduleWidget : AppWidgetProvider() {
         alarm(ctx).cancel(tickIntent(ctx))
     }
 
-    // Обновляем виджет на начало каждой минуты
+    // Обновление на начало каждой минуты. Точный будильник, если разрешён, иначе «почти точный».
     private fun scheduleTick(ctx: Context) {
-        val nextMinute = System.currentTimeMillis() / 60_000 * 60_000 + 60_000
-        alarm(ctx).set(AlarmManager.RTC_WAKEUP, nextMinute, tickIntent(ctx))
+        val am = alarm(ctx)
+        val at = System.currentTimeMillis() / 60_000 * 60_000 + 60_000
+        val pi = tickIntent(ctx)
+        try {
+            if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            }
+        } catch (e: SecurityException) {
+            am.set(AlarmManager.RTC_WAKEUP, at, pi)
+        }
     }
 
     private fun alarm(ctx: Context) =
