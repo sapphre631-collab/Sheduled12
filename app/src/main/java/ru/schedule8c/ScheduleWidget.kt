@@ -8,39 +8,36 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
-import android.os.SystemClock
-import android.view.View
 import android.widget.RemoteViews
 import java.util.Calendar
 
 private const val TICK = "ru.schedule8c.TICK"
+private val DAYS_SHORT = listOf("ВС", "ПН", "ВТ", "СР", "ЧТ", "ПТ", "СБ")
+private val MONTHS_SHORT = listOf(
+    "янв.", "февр.", "мар.", "апр.", "мая", "июн.",
+    "июл.", "авг.", "сент.", "окт.", "нояб.", "дек."
+)
 private val DAYS = listOf(
     "Воскресенье", "Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота"
 )
-
-// Живой обратный отсчёт до минуты targetMin (счётчик идёт сам, без обновлений виджета)
-private fun setCountdown(views: RemoteViews, targetMin: Int) {
-    val target = Calendar.getInstance().apply {
-        set(Calendar.HOUR_OF_DAY, targetMin / 60)
-        set(Calendar.MINUTE, targetMin % 60)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }
-    val delta = target.timeInMillis - System.currentTimeMillis()
-    views.setChronometerCountDown(R.id.tvCount, true)
-    views.setChronometer(R.id.tvCount, SystemClock.elapsedRealtime() + delta, null, true)
-}
 
 fun buildViews(ctx: Context): RemoteViews {
     val views = RemoteViews(ctx.packageName, R.layout.widget_schedule)
     val st = widgetState(ctx)
     val cur = st.cur
     val shown = st.shown
+    val now = Calendar.getInstance()
     val tomorrowCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 1) }
     val tomorrowName = DAYS[tomorrowCal.get(Calendar.DAY_OF_WEEK) - 1]
     var bg = "#2a2e44"
 
-    views.setInt(R.id.tvIcon, "setBackgroundColor", Color.parseColor("#24FFFFFF"))
+    views.setTextViewText(
+        R.id.tvDate,
+        "${DAYS_SHORT[now.get(Calendar.DAY_OF_WEEK) - 1]} · ${now.get(Calendar.DAY_OF_MONTH)} " +
+            "${MONTHS_SHORT[now.get(Calendar.MONTH)]} · ${fmt(st.nowMin)}"
+    )
+    views.setInt(R.id.tvIcon, "setBackgroundColor", Color.parseColor("#33FFFFFF"))
+    views.setInt(R.id.rightCol, "setBackgroundColor", Color.parseColor("#33FFFFFF"))
 
     if (shown != null) {
         val (emoji, color) = styleFor(shown)
@@ -51,34 +48,32 @@ fun buildViews(ctx: Context): RemoteViews {
         views.setTextViewText(R.id.tvSubject, shown.subj)
         views.setTextViewText(
             R.id.tvRoom,
-            if (shown.room.isNotEmpty()) "каб. ${shown.room}" else "пересдача"
+            if (shown.room.isNotEmpty()) "Кабинет ${shown.room}" else "Пересдача"
         )
-        views.setTextViewText(R.id.tvTime, "${fmt(shown.s)} – ${fmt(shown.e)}")
-        views.setTextViewText(R.id.tvCountLabel, if (cur != null) "до конца урока" else "до начала урока")
-        setCountdown(views, cur?.e ?: shown.s)
-        views.setViewVisibility(R.id.tvCount, View.VISIBLE)
-        if (cur != null) {
-            val p = ((st.nowMin - cur.s).toDouble() / (cur.e - cur.s) * 1000).toInt().coerceIn(0, 1000)
-            views.setProgressBar(R.id.tvBar, 1000, p, false)
-            views.setViewVisibility(R.id.tvBar, View.VISIBLE)
-        } else {
-            views.setViewVisibility(R.id.tvBar, View.GONE)
-        }
+        views.setTextViewText(R.id.tvTime, "${fmt(shown.s)} — ${fmt(shown.e)}")
+        views.setTextViewText(
+            R.id.tvCountLabel,
+            if (cur != null) "до конца ${cur.e - st.nowMin} мин" else "через ${shown.s - st.nowMin} мин"
+        )
     } else {
         views.setTextViewText(R.id.tvLabel, if (st.holiday) "КАНИКУЛЫ · СЕГОДНЯ" else "СЕГОДНЯ")
         views.setTextViewText(R.id.tvIcon, "🌙")
         views.setTextViewText(R.id.tvSubject, "Уроков больше нет")
+        views.setTextViewText(R.id.tvRoom, "")
         views.setTextViewText(R.id.tvTime, "")
         views.setTextViewText(
             R.id.tvCountLabel,
             if (st.tomorrow.isEmpty()) "Завтра уроков нет"
             else "Завтра: $tomorrowName, ${st.tomorrow.size} ур."
         )
-        views.setViewVisibility(R.id.tvCount, View.GONE)
-        views.setViewVisibility(R.id.tvBar, View.GONE)
     }
-    views.setViewVisibility(R.id.tvRoom, if (shown != null) View.VISIBLE else View.GONE)
-    views.setTextViewText(R.id.tvRoom, if (shown != null && shown.room.isNotEmpty()) "каб. ${shown.room}" else "")
+
+    // Панель «СЕЙЧАС»
+    views.setTextViewText(R.id.tvNowName, cur?.subj ?: "Свободное время")
+    views.setTextViewText(
+        R.id.tvNowSub,
+        if (cur != null && cur.room.isNotEmpty()) "Кабинет ${cur.room}" else "Занятий сейчас нет"
+    )
 
     if (st.holiday) bg = "#5a5a5a"
     views.setInt(R.id.root, "setBackgroundColor", Color.parseColor(bg))
