@@ -131,7 +131,7 @@ class ScheduleWidget : AppWidgetProvider() {
     // Обновляем виджет на начало каждой минуты
     private fun scheduleTick(ctx: Context) {
         val nextMinute = System.currentTimeMillis() / 60_000 * 60_000 + 60_000
-        alarm(ctx).set(AlarmManager.RTC, nextMinute, tickIntent(ctx))
+        alarm(ctx).set(AlarmManager.RTC_WAKEUP, nextMinute, tickIntent(ctx))
     }
 
     private fun alarm(ctx: Context) =
