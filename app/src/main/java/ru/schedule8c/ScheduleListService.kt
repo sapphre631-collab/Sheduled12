@@ -3,6 +3,7 @@ package ru.schedule8c
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.view.View
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 
@@ -14,6 +15,8 @@ class ScheduleListService : RemoteViewsService() {
 private class ListFactory(private val ctx: Context) : RemoteViewsService.RemoteViewsFactory {
     private var items: List<Lesson> = emptyList()
     private var gray = false
+    private var nowMin = 0
+    private var listIsTomorrow = false
 
     override fun onCreate() {}
 
@@ -21,6 +24,8 @@ private class ListFactory(private val ctx: Context) : RemoteViewsService.RemoteV
         val st = widgetState(ctx)
         items = st.list
         gray = st.listGray
+        nowMin = st.nowMin
+        listIsTomorrow = st.listIsTomorrow
     }
 
     override fun onDestroy() {}
@@ -32,9 +37,15 @@ private class ListFactory(private val ctx: Context) : RemoteViewsService.RemoteV
         val (emoji, _) = styleFor(l)
         val rv = RemoteViews(ctx.packageName, R.layout.item_lesson)
         rv.setTextViewText(R.id.tvItemTitle, "$emoji ${l.subj}")
-        val room = if (l.room.isNotEmpty()) " · каб. ${l.room}" else ""
-        rv.setTextViewText(R.id.tvItemSub, "${fmt(l.s)} – ${fmt(l.e)}$room")
+        val room = if (l.room.isNotEmpty()) "каб. ${l.room}" else "пересдача"
+        rv.setTextViewText(R.id.tvItemSub, "${fmt(l.s)} – ${fmt(l.e)} · $room")
         rv.setTextColor(R.id.tvItemTitle, if (gray) Color.LTGRAY else Color.WHITE)
+        if (listIsTomorrow) {
+            rv.setViewVisibility(R.id.tvItemEta, View.GONE)
+        } else {
+            rv.setViewVisibility(R.id.tvItemEta, View.VISIBLE)
+            rv.setTextViewText(R.id.tvItemEta, "через ${l.s - nowMin} мин")
+        }
         return rv
     }
 
